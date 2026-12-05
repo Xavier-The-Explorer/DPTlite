@@ -129,7 +129,7 @@ project/
 ├── benchmarks.py               # sanity check for the order/disorder predictor & transmembrane helix predictor
 ├── biology.py                  # the science: reference data + pure sequence/protein math
 ├── helpers.py                  # the plumbing: DB, auth, rate limiting, cache, plots, reports
-├── LICENSE.md                  # MIT License
+├── LICENSE                     # MIT License
 ├── README.md                   # description and explanation of project
 ├── requirements.txt            # Flask + matplotlib
 ├── dptlite.db                  # created automatically on first run (sqlite3)
