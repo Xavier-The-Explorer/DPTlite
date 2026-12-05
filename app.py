@@ -20,6 +20,7 @@ from flask import (
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from biology import clean_sequence_data
 from helpers import (
@@ -32,8 +33,32 @@ from helpers import (
 
 app = Flask(__name__)
 
-# In a real deployment, set a long random SECRET_KEY as an environment variable instead of hard-coding one. This one is fine for CS50 final project.
-app.secret_key = os.environ.get("DPTLITE_SECRET_KEY", "dev-secret-key-change-me")
+# Are we running on the public server (Render) or on your own computer?
+# render.yaml sets DPTLITE_ENV=production; Render itself also sets RENDER.
+IS_PRODUCTION = os.environ.get("DPTLITE_ENV") == "production" or bool(os.environ.get("RENDER"))
+
+# The secret key signs the login cookie: anyone who knows it can forge a login. On the public server it MUST come from
+# an environment variable (render.yaml asks Render to generate a random one); the fallback below is for local use only.
+secret_key = os.environ.get("DPTLITE_SECRET_KEY")
+if not secret_key:
+    if IS_PRODUCTION:
+        raise RuntimeError("Set the DPTLITE_SECRET_KEY environment variable before running in production.")
+    secret_key = "dev-secret-key-change-me"
+app.secret_key = secret_key
+
+# Cookie safety. "Secure" = only sent over HTTPS (Render serves HTTPS, but your
+# local http://localhost would not keep the cookie, so it is production-only).
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,         # JavaScript can't read the login cookie not sent on cross-site POSTs (blocks most CSRF)
+    SESSION_COOKIE_SAMESITE="Lax",        
+    SESSION_COOKIE_SECURE=IS_PRODUCTION,
+)
+
+# Behind Render's proxy every request arrives from the proxy's address, so the rate limiter would treat ALL visitors as one person.
+# ProxyFix reads the real visitor address from the X-Forwarded-For header -- only trusted in production,
+# because on your own computer a visitor could fake that header.
+if IS_PRODUCTION:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 # Basic request-size safety net (on top of the character-count check in helpers.py).
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024  # 2 MB
@@ -73,6 +98,12 @@ def handle_unexpected_exception(err):
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+@app.route("/healthz")
+def healthz():
+    """Render pings this to see that the app is alive (no login, no database)."""
+    return "ok"
 
 
 @app.route("/about")
@@ -550,4 +581,4 @@ init_db()
 # Run the Flask app if this script is executed directly (not imported as a module).
 if __name__ == "__main__":
     # Debug mode is handy for auto-reload; turn off for a demo.
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    app.run(host="0.0.0.0", port=5000, debug=not IS_PRODUCTION)

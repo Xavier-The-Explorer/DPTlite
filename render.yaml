@@ -1,0 +1,19 @@
+# Render "Blueprint": describes the web service so Render can create it for you.
+# (Step 1: SQLite only -- data is lost on every restart/spin-down until Step 2 adds PostgreSQL.)
+services:
+  - type: web
+    name: dptlite
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    # ONE worker with 4 threads: the rate limiter and the results cache live in memory,
+    # so several workers would each keep their own copy. It also keeps memory use low.
+    startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 120
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DPTLITE_ENV
+        value: production
+      - key: DPTLITE_SECRET_KEY
+        generateValue: true    # Render invents a long random value once

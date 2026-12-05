@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Render step
+render_step1/
+
+# VS Code settings
+.vscode/
