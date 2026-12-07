@@ -34,6 +34,11 @@ and runs a set of **simple, heuristic** structure predictions — now wrapped in
 DPTlite is designed as a "next generation's online toolkit" which is comprehensive but easy to use. The opreations are very simple: register
 an account, then log in to use advanced analytic tools freely. Users can upload files, download reports, and customize their own sequences.
 
+Access to the **web application** on Render: [DPTlite](https://dptlite.onrender.com/)
+> [!NOTE]
+> This project is hosted on Render's free tier.
+> If the application has been inactive for a while, the first request may take about a minute to wake up.
+
 See the **video demo** on YouTube for more details: [DPTlite Video Demo](https://www.youtube.com/watch?v=SMayq8Qmzlg)
 
 
@@ -175,7 +180,7 @@ and `benchmarks.py` for developing and testing purposes.
 - **`app.py`** — just Flask configuration, the two error handlers, and every `@app.route`. At a glance you can see the whole site map without
   wading through biology or infrastructure code.
 
-> [!NOTE]
+> [!TIP]
 > A large number of comments are inserted into these Python files intentionally so as to help understanding. Recommend to read them thoroughly.
 
 

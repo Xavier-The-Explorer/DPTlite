@@ -224,6 +224,7 @@ __marimo__/
 
 # Render step
 render_step1/
+render_step2/
 
 # VS Code settings
 .vscode/
