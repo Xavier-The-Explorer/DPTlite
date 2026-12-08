@@ -496,13 +496,13 @@ def api_bookmark_groups():
         if group_name_taken(db, name):
             return jsonify({"error": "You already have a group with that name."}), 400
         # Insert the new bookmark group into the database with the logged-in user's ID, name, and the current UTC timestamp.
-        cursor = db.execute(
+        new_id = db.insert_returning_id(
             "INSERT INTO bookmark_groups (user_id, name, created_at) VALUES (?, ?, ?)",
             (session["user_id"], name, datetime.utcnow().isoformat(timespec="seconds")),
         )
         db.commit()
         # Return a JSON response containing the ID and name of the newly created bookmark group.
-        return jsonify({"id": cursor.lastrowid, "name": name})
+        return jsonify({"id": new_id, "name": name})
 
     # For GET requests, query the database for all bookmark groups belonging to the logged-in user, ordered by name (case-insensitive).
     rows = db.execute(

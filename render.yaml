@@ -1,5 +1,5 @@
 # Render "Blueprint": describes the web service so Render can create it for you.
-# (Step 1: SQLite only -- data is lost on every restart/spin-down until Step 2 adds PostgreSQL.)
+# Data lives in an external PostgreSQL database (e.g. Neon): set DATABASE_URL in the dashboard.
 services:
   - type: web
     name: dptlite
@@ -16,4 +16,6 @@ services:
       - key: DPTLITE_ENV
         value: production
       - key: DPTLITE_SECRET_KEY
-        generateValue: true    # Render invents a long random value once
+        generateValue: true    # Render invents a long random value once.
+      - key: DATABASE_URL
+        sync: false            # Secret: you paste it in the Render dashboard, it is not stored in this file.

@@ -14,6 +14,7 @@ import io
 import json
 import os
 import sqlite3
+import sys
 import textwrap
 import threading
 import time
@@ -42,23 +43,87 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dptlite.db")
 MAX_SEQUENCE_LENGTH = 50000
 
 
-# ========================================================
-# Database: plain sqlite3 -- no ORM, one file (dptlite.db)
-# ========================================================
+# =======================================================================
+# Database: PostgreSQL on the public server, SQLite on your own computer
+# =======================================================================
+
+# If the environment variable DATABASE_URL is set (on Render: the Environment tab), DPTlite uses that PostgreSQL database, e.g. a free Neon
+# one. It lives OUTSIDE Render, so accounts, history and bookmarks survive restarts, redeploys and spin-downs. If DATABASE_URL is NOT set,
+# DPTlite uses the SQLite file dptlite.db exactly as before, so `python3 app.py` keeps working with nothing extra to install.
+
+# Tables: users, history, bookmarks, bookmark_groups.
+
+# The Database class below hides the few differences between the two systems, so every query in the project (written with ? placeholders)
+# runs unchanged on either one.
+
+DATABASE_URL = os.environ.get("DATABASE_URL")
+
+
+class Database:
+    """A thin wrapper with the same few methods for SQLite and PostgreSQL."""
+
+    def __init__(self, connection, is_postgres):
+        self.connection = connection
+        self.is_postgres = is_postgres
+
+    def execute(self, sql, params=()):
+        if self.is_postgres:
+            # PostgreSQL's driver wants %s where SQLite wants ? (none of our SQL contains a ? or % character, so a plain replace is safe.)
+            cursor = self.connection.cursor()
+            cursor.execute(sql.replace("?", "%s"), tuple(params) or None)
+            return cursor
+        return self.connection.execute(sql, params)
+
+    def insert_returning_id(self, sql, params=()):
+        """Run an INSERT and return the id of the new row (the two systems differ here)."""
+        if self.is_postgres:
+            return self.execute(sql + " RETURNING id", params).fetchone()["id"]
+        return self.execute(sql, params).lastrowid
+
+    def executescript(self, script):
+        """Run several SQL statements at once (used to create the tables)."""
+        if self.is_postgres:
+            self.connection.cursor().execute(script)
+        else:
+            self.connection.executescript(script)
+
+    def commit(self):
+        self.connection.commit()
+
+    def close(self):
+        self.connection.close()
+
+
+def connect():
+    """Open a new connection to whichever database is configured."""
+
+    if DATABASE_URL:
+        import psycopg2         # Only needed (and imported) when DATABASE_URL is set.
+        import psycopg2.extras
+
+        connection = psycopg2.connect(
+            DATABASE_URL,
+            cursor_factory=psycopg2.extras.RealDictCursor,  # Rows behave like dictionaries.
+            connect_timeout=10,
+        )
+        return Database(connection, True)
+
+    connection = sqlite3.connect(DB_PATH)
+    connection.row_factory = sqlite3.Row            # It lets us read rows like dictionaries.
+    connection.execute("PRAGMA foreign_keys = ON")
+
+    return Database(connection, False)
+
 
 def get_db():
-    """Open one sqlite3 connection per request, reused for that request."""
+    """Open one database connection per request, reused for that request."""
 
     # As sqlite3.connect() is not thread-safe, connection is stored in Flask's `g` object, which is unique to each request.
     db = getattr(g, "_database", None)
 
     # If no connection exists yet, create one and store it in `g`.
     if db is None:
-        db = g._database = sqlite3.connect(DB_PATH)
-        # Return rows as dictionaries instead of tuples, so columns can be accessed by name.
-        db.row_factory = sqlite3.Row
-        # Enable foreign key constraints.
-        db.execute("PRAGMA foreign_keys = ON")
+        db = g._database = connect()
     return db
 
 
@@ -73,21 +138,21 @@ def close_db(_exception=None):
         db.close()
 
 
-def init_db():
-    """Create tables on first run. Safe to call every time the app starts."""
+def schema_sql(is_postgres):
+    """An auto-numbered primary key is spelled differently in the two systems."""
 
-    # Instead of CS50 library's SQL wrapper, Python's built-in sqlite3 module is used to access the database.
-    db = sqlite3.connect(DB_PATH)
+    # Appropriate syntax based on the database type: PostgreSQL uses SERIAL PRIMARY KEY, while SQLite uses INTEGER PRIMARY KEY AUTOINCREMENT.
+    pk = "SERIAL PRIMARY KEY" if is_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
 
     # Four tables:
     #   users           - account info, password hash, and a per-user API key
     #   history         - one row per successful analysis, used by History + Profile
     #   bookmarks       - named sequences a user has chosen to save
     #   bookmark_groups - groups to organize bookmarks
-    db.executescript(
-        """
+
+    return f"""
         CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {pk},
             name TEXT NOT NULL,
             email TEXT NOT NULL UNIQUE,
             hash TEXT NOT NULL,
@@ -96,7 +161,7 @@ def init_db():
         );
 
         CREATE TABLE IF NOT EXISTS history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {pk},
             user_id INTEGER NOT NULL,
             input_type TEXT,
             length INTEGER,
@@ -110,7 +175,7 @@ def init_db():
         );
 
         CREATE TABLE IF NOT EXISTS bookmarks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {pk},
             user_id INTEGER NOT NULL,
             name TEXT NOT NULL,
             sequence TEXT NOT NULL,
@@ -121,35 +186,51 @@ def init_db():
         );
 
         CREATE TABLE IF NOT EXISTS bookmark_groups (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id {pk},
             user_id INTEGER NOT NULL,
             name TEXT NOT NULL,
             created_at TEXT NOT NULL,
             FOREIGN KEY (user_id) REFERENCES users (id)
         );
-        """
-    )
+    """
 
-    # A database created by an earlier version of DPTlite doesn't have the two newest history columns, and CREATE TABLE IF NOT EXISTS won't
-    # add them. So we add any missing column in place -- your existing accounts, history, and bookmarks are kept.
-    existing = [row[1] for row in db.execute("PRAGMA table_info(history)")]
 
-    for column in ("orf_count", "from_cache"):
-        # If the column doesn't exist in the history table, add it with a default value of 0.
-        if column not in existing:
-            db.execute(f"ALTER TABLE history ADD COLUMN {column} INTEGER DEFAULT 0")
+def init_db():
+    """Create tables on first run. Safe to call every time the app starts."""
 
-    # Same idea for bookmarks: add the group and "my order" columns to a database that was created before bookmark groups existed.
-    bookmark_columns = [row[1] for row in db.execute("PRAGMA table_info(bookmarks)")]
+    # Determine if the app is running on a server (production) or in a local environment.
+    on_server = os.environ.get("DPTLITE_ENV") == "production" or bool(os.environ.get("RENDER"))
 
-    # If the "group_id" column doesn't exist, add it to the bookmarks table.
-    if "group_id" not in bookmark_columns:
-        db.execute("ALTER TABLE bookmarks ADD COLUMN group_id INTEGER")
+    if on_server and not DATABASE_URL:
+        # If the app is running on Render (or in production) and DATABASE_URL is not set, print a warning to stderr.
+        print("WARNING: DATABASE_URL is not set, so SQLite is used and ALL DATA IS ERASED "
+              "whenever Render restarts the service.", file=sys.stderr, flush=True)
 
-    # If the "position" column doesn't exist, add it and initialize it to the current row ID so that existing bookmarks retain their order.
-    if "position" not in bookmark_columns:
-        db.execute("ALTER TABLE bookmarks ADD COLUMN position INTEGER DEFAULT 0")
-        db.execute("UPDATE bookmarks SET position = id")
+    # If the database file doesn't exist (for SQLite) or if the tables don't exist (for PostgreSQL), create them.
+    db = connect()
+    db.executescript(schema_sql(db.is_postgres))
+
+    if not db.is_postgres:
+        # A database created by an earlier version of DPTlite doesn't have the two newest history columns, and CREATE TABLE IF NOT EXISTS
+        # won't add them. So we add any missing column in place -- your existing accounts, history, and bookmarks are kept.
+        existing = [row[1] for row in db.execute("PRAGMA table_info(history)")]
+
+        for column in ("orf_count", "from_cache"):
+            # If the column doesn't exist in the history table, add it with a default value of 0.
+            if column not in existing:
+                db.execute(f"ALTER TABLE history ADD COLUMN {column} INTEGER DEFAULT 0")
+
+        # Same idea for bookmarks: add the group and "my order" columns to a database that was created before bookmark groups existed.
+        bookmark_columns = [row[1] for row in db.execute("PRAGMA table_info(bookmarks)")]
+
+        # If the "group_id" column doesn't exist, add it to the bookmarks table.
+        if "group_id" not in bookmark_columns:
+            db.execute("ALTER TABLE bookmarks ADD COLUMN group_id INTEGER")
+
+        # If the "position" column doesn't exist, add it and initialize it to the current row ID so existing bookmarks retain their order.
+        if "position" not in bookmark_columns:
+            db.execute("ALTER TABLE bookmarks ADD COLUMN position INTEGER DEFAULT 0")
+            db.execute("UPDATE bookmarks SET position = id")
 
     db.commit()
     db.close()
@@ -190,9 +271,9 @@ def get_user_stats(user_id):
     # Query the database to get various statistics about the user's analysis history.
     row = get_db().execute(
         "SELECT COUNT(*) AS total, "
-        "COALESCE(SUM(input_type = 'DNA'), 0) AS dna, "
-        "COALESCE(SUM(input_type = 'RNA'), 0) AS rna, "
-        "COALESCE(SUM(input_type = 'PROTEIN'), 0) AS protein, "
+        "COALESCE(SUM(CASE WHEN input_type = 'DNA' THEN 1 ELSE 0 END), 0) AS dna, "
+        "COALESCE(SUM(CASE WHEN input_type = 'RNA' THEN 1 ELSE 0 END), 0) AS rna, "
+        "COALESCE(SUM(CASE WHEN input_type = 'PROTEIN' THEN 1 ELSE 0 END), 0) AS protein, "
         "AVG(CASE WHEN input_type IN ('DNA', 'RNA') THEN length END) AS avg_nt_length, "
         "AVG(CASE WHEN protein_length > 0 THEN protein_length END) AS avg_protein_length, "
         "COALESCE(SUM(orf_count), 0) AS total_orfs, "

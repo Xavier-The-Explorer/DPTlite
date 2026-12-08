@@ -34,7 +34,7 @@ and runs a set of **simple, heuristic** structure predictions — now wrapped in
 DPTlite is designed as a "next generation's online toolkit" which is comprehensive but easy to use. The opreations are very simple: register
 an account, then log in to use advanced analytic tools freely. Users can upload files, download reports, and customize their own sequences.
 
-Access to the **web application** on Render: [DPTlite](https://dptlite.onrender.com/)
+Access to the **web application** on Render: [DPTlite](https://dptlite.onrender.com)
 > [!NOTE]
 > This project is hosted on Render's free tier.
 > If the application has been inactive for a while, the first request may take about a minute to wake up.
