@@ -123,7 +123,11 @@ a footer. With the help of `static/script.js` and `static/bookmarks.js`, users c
 
 ### Data Storage (in `dptlite.db`)
 
-Plain `sqlite3` library, one file: `dptlite.db`, created automatically on first run. Three tables: `users`, `history`, `bookmarks`.
+Four tables, including `users`, `history`, `bookmarks`, and `bookmark_groups`.
+
+Local test: plain `sqlite3` library, one file `dptlite.db`, created automatically on first run.
+
+Public server: external `PostgreSQL` database with Neon's free tier, no expiry and no pausing for inactivity.
 
 
 ## Project Layout
@@ -207,7 +211,7 @@ The inline suggestions of Github Copilot (free) were used to improve project des
 
 ## License
 
-This project is licensed under the MIT License – see the `LICENSE.md` for details.
+This project is licensed under the MIT License – see the `LICENSE` for details.
 
 
 ## Reference
@@ -247,7 +251,8 @@ Special thanks to the beloved professors: Eric S. Lander, David J. Malan, Mohame
 - **LinkedIn**: [Xuan He](https://www.linkedin.com/in/hex-the-observer)
 - **Email**: heseelion@gmail.com
 
-This project will be maintained after the end of CS50X 2026 and thus become an open source repository on GitHub for freely use and download.
+This project will be maintained after the end of CS50X 2026 and thus become an open source repository on GitHub and public web application
+on Render. Everyone is welcomed to freely use the tools and download the codes. Don't forget to give credit to DPTlite in your own project. 
 
 If you have any questions or suggestions, please contact the author through support channels mentioned above. Thanks for reading! :smile:
 

@@ -228,3 +228,6 @@ render_step2/
 
 # VS Code settings
 .vscode/
+
+# Neon connection strings
+Neon_string.txt
